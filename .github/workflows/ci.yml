@@ -25,7 +25,8 @@ jobs:
       - name: Set up Go
         uses: actions/setup-go@v6
         with:
-          go-version: '1.27.x'
+          # Pin a Go patch release that includes the net/http fix for GO-2026-6859.
+          go-version: '1.27.4'
           # Do not restore the shared Go build/module cache: a stale GitHub
           # cache archive makes tar fail with "Cannot open: File exists".
           cache: false

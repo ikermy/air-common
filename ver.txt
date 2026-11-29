@@ -1,2 +1,2 @@
-v2.2.0
-release: air-common v2.2.0 (DeepSeek text LLM provider)
+v2.2.1
+release: air-common v2.2.1 (security: gorilla/websocket + Go 1.27.4)
