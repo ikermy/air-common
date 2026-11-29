@@ -134,6 +134,12 @@ func (m *UniversalModel) DeleteModel(userID uint64, provider comdom.ProviderType
 			return err
 		}
 
+	case comdom.ProviderDeepSeek:
+		err = m.deleteDeepSeekModel(userID, modelRecord, deleteFiles, progressCallback)
+		if err != nil {
+			return err
+		}
+
 	default:
 		return fmt.Errorf("неизвестный провайдер: %s", modelRecord.Provider)
 	}
@@ -272,6 +278,9 @@ func (m *UniversalModel) UpdateModelEveryWhere(userID uint64, data *comdom.Unive
 
 	case comdom.ProviderGoogle:
 		return m.updateGoogleModelInPlace(userID, existing, data)
+
+	case comdom.ProviderDeepSeek:
+		return m.updateDeepSeekModelInPlace(userID, existing, data)
 
 	default:
 		return fmt.Errorf("неизвестный провайдер: %s", data.Provider)

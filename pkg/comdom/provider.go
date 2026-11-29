@@ -13,15 +13,16 @@ const (
 	ProviderMistral    ProviderType = 2
 	ProviderGoogle     ProviderType = 3
 	ProviderElevenLabs ProviderType = 4
+	ProviderDeepSeek   ProviderType = 5
 )
 
 // AllProviders — все провайдеры, для которых может храниться API-ключ
 // (включая voice-only). Используется для provider availability и user_api_keys.
-var AllProviders = []ProviderType{ProviderOpenAI, ProviderMistral, ProviderGoogle, ProviderElevenLabs}
+var AllProviders = []ProviderType{ProviderOpenAI, ProviderMistral, ProviderGoogle, ProviderElevenLabs, ProviderDeepSeek}
 
 // AllLLMProviders — провайдеры с LLM-контрактом (model.Inter). Voice-only
 // провайдеры (ElevenLabs) сюда не входят: активная модель и getModel — только по ним.
-var AllLLMProviders = []ProviderType{ProviderOpenAI, ProviderMistral, ProviderGoogle}
+var AllLLMProviders = []ProviderType{ProviderOpenAI, ProviderMistral, ProviderGoogle, ProviderDeepSeek}
 
 func (p ProviderType) String() string {
 	switch p {
@@ -33,6 +34,8 @@ func (p ProviderType) String() string {
 		return "google"
 	case ProviderElevenLabs:
 		return "elevenlabs"
+	case ProviderDeepSeek:
+		return "deepseek"
 	default:
 		return "unknown"
 	}
@@ -47,14 +50,16 @@ func FromString(s string) (ProviderType, error) {
 		return ProviderGoogle, nil
 	case "elevenlabs":
 		return ProviderElevenLabs, nil
+	case "deepseek":
+		return ProviderDeepSeek, nil
 	default:
 		return 0, fmt.Errorf("неизвестный провайдер: %s", s)
 	}
 }
 func (p ProviderType) FromUint8(value uint8) ProviderType { return ProviderType(value) }
 
-// UnmarshalJSON принимает как числовой ID провайдера (1..4), так и строковое имя
-// ("openai", "mistral", "google", "elevenlabs"). Нужно, чтобы конфигурация
+// UnmarshalJSON принимает как числовой ID провайдера (1..5), так и строковое имя
+// ("openai", "mistral", "google", "elevenlabs", "deepseek"). Нужно, чтобы конфигурация
 // Voice (tts_backend/stt_backend/realtime_backend/music_backend) читалась из БД
 // и из API в обоих форматах: документация использует строки, а старые записи —
 // числа. Без этого весь JSON модели не разбирался (json: cannot unmarshal
@@ -152,6 +157,8 @@ func (p ProviderType) Capabilities() []Capability {
 		return []Capability{CapabilityLLM, CapabilityRealtime, CapabilityTTS, CapabilitySTT, CapabilityVoiceClone}
 	case ProviderElevenLabs:
 		return []Capability{CapabilityTTS, CapabilitySTT, CapabilityVoiceClone, CapabilityMusic, CapabilitySpeechToSpeech}
+	case ProviderDeepSeek:
+		return []Capability{CapabilityLLM}
 	default:
 		return nil
 	}

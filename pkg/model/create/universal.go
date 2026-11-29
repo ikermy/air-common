@@ -123,10 +123,11 @@ type DB interface {
 
 type UniversalModel struct {
 	ctx           context.Context
-	openaiClient  *OpenAIAgentClient  // Клиент для работы с OpenAI
-	mistralClient *MistralAgentClient // Клиент для работы с Mistral
-	googleClient  *GoogleAgentClient  // Клиент для работы с Google
-	db            DB
+	openaiClient   *OpenAIAgentClient   // Клиент для работы с OpenAI
+	mistralClient  *MistralAgentClient  // Клиент для работы с Mistral
+	googleClient   *GoogleAgentClient   // Клиент для работы с Google
+	deepseekClient *DeepSeekAgentClient // Клиент для работы с DeepSeek
+	db             DB
 }
 
 // New создаёт новый экземпляр UniversalModel для управления моделями

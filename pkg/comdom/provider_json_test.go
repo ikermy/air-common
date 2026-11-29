@@ -13,6 +13,8 @@ func TestProviderTypeUnmarshalJSON(t *testing.T) {
 	}{
 		{"string elevenlabs", `"elevenlabs"`, ProviderElevenLabs},
 		{"string mistral", `"mistral"`, ProviderMistral},
+		{"string deepseek", `"deepseek"`, ProviderDeepSeek},
+		{"numeric 5", `5`, ProviderDeepSeek},
 		{"numeric 4", `4`, ProviderElevenLabs},
 		{"numeric 2", `2`, ProviderMistral},
 		{"null", `null`, 0},

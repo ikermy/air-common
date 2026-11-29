@@ -22,6 +22,8 @@ type Client struct {
 	ElevenLabsBaseURL string
 	// GoogleBaseURL переопределяет базовый URL Google Generative Language API (для тестов).
 	GoogleBaseURL string
+	// DeepSeekBaseURL переопределяет базовый URL DeepSeek (для тестов).
+	DeepSeekBaseURL string
 }
 
 // DefaultMistralSTTModel is the production default Voxtral realtime
@@ -108,6 +110,11 @@ func (c *Client) FetchModelNames(
 		default:
 			return client.fetchGoogleModels(ctx, apiKey)
 		}
+	case comdom.ProviderDeepSeek:
+		if union.ModelType.IsRealtime() {
+			return nil, fmt.Errorf("провайдер %s не поддерживает realtime-модели", union.Provider)
+		}
+		return client.generalDeepSeekModels(ctx, apiKey)
 	default:
 		return nil, fmt.Errorf("неподдерживаемый провайдер: %s", union.Provider.String())
 	}
@@ -520,6 +527,67 @@ func (c *Client) fetchGoogleModels(ctx context.Context, apiKey string) ([]string
 		result = append(result, info.Name)
 	}
 	return result, nil
+}
+
+func (c *Client) deepSeekBaseURL() string {
+	if c != nil && c.DeepSeekBaseURL != "" {
+		return c.DeepSeekBaseURL
+	}
+	return mode.DeepSeekBaseURL
+}
+
+// fetchDeepSeekModels получает каталог моделей DeepSeek (OpenAI-compatible /models).
+func (c *Client) fetchDeepSeekModels(ctx context.Context, apiKey string) ([]string, error) {
+	base := strings.TrimRight(c.deepSeekBaseURL(), "/")
+	return c.fetchListModels(ctx, base+"/models", apiKey, comdom.ProviderDeepSeek, func(body []byte) ([]string, error) {
+		var payload struct {
+			Data []struct {
+				ID string `json:"id"`
+			} `json:"data"`
+		}
+		if err := json.Unmarshal(body, &payload); err != nil {
+			return nil, fmt.Errorf("ошибка разбора ответа DeepSeek: %w", err)
+		}
+		result := make([]string, 0, len(payload.Data))
+		for _, item := range payload.Data {
+			if name := strings.TrimSpace(item.ID); name != "" {
+				result = append(result, name)
+			}
+		}
+		return result, nil
+	})
+}
+
+func (c *Client) generalDeepSeekModels(ctx context.Context, apiKey string) ([]string, error) {
+	allModels, err := c.fetchDeepSeekModels(ctx, apiKey)
+	if err != nil {
+		return nil, fmt.Errorf("ошибка получения общих моделей DeepSeek: %w", err)
+	}
+
+	result := make([]string, 0, len(allModels))
+	for _, name := range allModels {
+		if isGeneralDeepSeekModel(name) {
+			result = append(result, name)
+		}
+	}
+	if len(result) == 0 {
+		return nil, fmt.Errorf("получено 0 общих моделей DeepSeek")
+	}
+	return result, nil
+}
+
+// isGeneralDeepSeekModel оставляет только текстовые чат-модели DeepSeek.
+func isGeneralDeepSeekModel(modelName string) bool {
+	name := strings.ToLower(strings.TrimSpace(modelName))
+	if name == "" || !strings.HasPrefix(name, "deepseek-") {
+		return false
+	}
+	for _, bad := range []string{"embedding", "embed", "realtime", "audio", "tts", "transcribe", "vision"} {
+		if strings.Contains(name, bad) {
+			return false
+		}
+	}
+	return true
 }
 
 func (c *Client) fetchListModels(ctx context.Context, url, apiKey string, provider comdom.ProviderType, parser func([]byte) ([]string, error)) ([]string, error) {

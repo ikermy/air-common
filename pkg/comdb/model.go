@@ -595,6 +595,8 @@ func (d *DB) DefaultProvidersModels(providerName string) (comdom.DefaultProvider
 	ctx, cancel := context.WithTimeout(d.Context(), sqlTimeToCancel*time.Second)
 	defer cancel()
 
+	// LEFT JOIN: text-only провайдеры (например DeepSeek) не имеют realtime-модели,
+	// но всё равно должны получать general-модель по умолчанию.
 	query := `
 		SELECT gm.Id   AS GptModelId,
     		gm.Name AS GptModelName,
@@ -602,18 +604,20 @@ func (d *DB) DefaultProvidersModels(providerName string) (comdom.DefaultProvider
     		rm.Name AS RealtimeModelName
 		FROM gpt_models gm
     	INNER JOIN model_providers mp ON gm.Provider = mp.Id
-    	INNER JOIN realtime_models rm ON rm.Provider = mp.Id
+    	LEFT JOIN realtime_models rm ON rm.Provider = mp.Id
     	WHERE mp.Name = ?
     		AND gm.IsDefault = 1
     	LIMIT 1;
 	`
 
 	var (
-		GptModelId, RealtimeModelId     uint
-		GptModelName, RealtimeModelName string
+		GptModelId              uint
+		GptModelName            string
+		RealtimeModelIdNullable sql.NullInt64
+		RealtimeModelNameNull   sql.NullString
 	)
 
-	err := d.RefConn().QueryRowContext(ctx, query, providerName).Scan(&GptModelId, &GptModelName, &RealtimeModelId, &RealtimeModelName)
+	err := d.RefConn().QueryRowContext(ctx, query, providerName).Scan(&GptModelId, &GptModelName, &RealtimeModelIdNullable, &RealtimeModelNameNull)
 	if err != nil {
 		switch {
 		case errors.Is(err, context.DeadlineExceeded):
@@ -627,11 +631,20 @@ func (d *DB) DefaultProvidersModels(providerName string) (comdom.DefaultProvider
 		}
 	}
 
+	var realtimeModelID uint
+	if RealtimeModelIdNullable.Valid {
+		realtimeModelID = uint(RealtimeModelIdNullable.Int64)
+	}
+	var realtimeModelName string
+	if RealtimeModelNameNull.Valid {
+		realtimeModelName = RealtimeModelNameNull.String
+	}
+
 	return comdom.DefaultProvidersModels{
 		GeneralModelID:    GptModelId,
 		GeneralModelName:  GptModelName,
-		RealTimeModelID:   RealtimeModelId,
-		RealTimeModelName: RealtimeModelName,
+		RealTimeModelID:   realtimeModelID,
+		RealTimeModelName: realtimeModelName,
 	}, nil
 }
 

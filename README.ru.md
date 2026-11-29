@@ -210,11 +210,14 @@ func main() {
 		model.WithDialogSaver(e),
 		openai.NewAsRouterOption(),
 		mistral.NewAsRouterOption(),
-		google.NewAsRouterOption())
+		google.NewAsRouterOption(),
+		deepseek.NewAsRouterOption())
 }
 ```
 
-Конкретные AI-провайдеры подключаются через опции маршрутизатора и соответствующие пакеты `pkg/model/openai`, `pkg/model/mistral` и `pkg/model/google`.
+Конкретные AI-провайдеры подключаются через опции маршрутизатора и соответствующие пакеты `pkg/model/openai`, `pkg/model/mistral`, `pkg/model/google` и `pkg/model/deepseek`.
+
+DeepSeek — текстовый LLM-провайдер (`capability: llm`): поддерживает чат, streaming, JSON-ответы и function calling, но не имеет нативных realtime, TTS, STT и эмбеддингов. При этом он может быть LLM-звеном голосового каскада ElevenLabs (STT → DeepSeek → TTS).
 
 ElevenLabs — voice-only-провайдер: он не является LLM-провайдером и не реализует контракт `Inter`/router-опцию, а включается через голосовую конфигурацию модели (`UniversalModelData.Voice`) поверх любого активного LLM-провайдера. Клиент вынесен в `pkg/model/elevenlabs` — leaf-пакет, не зависящий от родительского `pkg/model`.
 

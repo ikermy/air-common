@@ -230,6 +230,9 @@ func (d *DB) SyncProviderModels(union comdom.Union, modelNames []string) (comdom
 	if !union.Provider.IsValid() {
 		return result, fmt.Errorf("некорректный provider: %d", union.Provider)
 	}
+	if union.ModelType.IsRealtime() && !union.Provider.Supports(comdom.CapabilityRealtime) {
+		return result, fmt.Errorf("провайдер %s не поддерживает realtime-модели", union.Provider)
+	}
 
 	ctx, cancel := context.WithTimeout(d.Context(), sqlTimeToCancel*time.Second)
 	defer cancel()

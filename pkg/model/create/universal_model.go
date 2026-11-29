@@ -62,6 +62,15 @@ func New(ctx context.Context, db DB) *UniversalModel {
 		return ""
 	})
 
+	// DeepSeek: персональный ключ через keyResolver.
+	m.deepseekClient = NewDeepSeekAgentClient(ctx)
+	m.deepseekClient.SetKeyResolver(func(userID uint64) string {
+		if key, err := db.GetUserAPIKey(userID, comdom.ProviderDeepSeek); err == nil {
+			return key
+		}
+		return ""
+	})
+
 	return m
 }
 
@@ -82,6 +91,8 @@ func (m *UniversalModel) CreateModel(userID uint64, provider comdom.ProviderType
 		return m.createMistralModel(userID, modelData, fileIDs)
 	case comdom.ProviderGoogle:
 		return m.createGoogleModel(userID, modelData, fileIDs)
+	case comdom.ProviderDeepSeek:
+		return m.createDeepSeekModel(userID, modelData, fileIDs)
 	default:
 		return comdom.UMCR{}, fmt.Errorf("неизвестный провайдер: %s", provider)
 	}
@@ -124,6 +135,12 @@ func (m *UniversalModel) SaveModel(userID uint64, umcr comdom.UMCR, data *comdom
 	// При realtime_backend=elevenlabs голос обслуживает каскад STT→LLM→TTS,
 	// поэтому нативная realtime-модель провайдера не требуется.
 	usesElevenLabsRealtime := data.Voice != nil && data.Voice.UsesElevenLabsRealtime()
+
+	// Text-only провайдеры (например DeepSeek) не имеют нативного realtime,
+	// но могут работать как LLM-звено каскада ElevenLabs.
+	if data.Realtime && !usesElevenLabsRealtime && !data.Provider.Supports(comdom.CapabilityRealtime) {
+		return fmt.Errorf("провайдер %s не поддерживает realtime-режим", umcr.Provider)
+	}
 
 	if data.Provider != comdom.ProviderMistral {
 		if data.Realtime && !usesElevenLabsRealtime && (data.UseModelName.Realtime == nil || data.UseModelName.Realtime.ID == 0) {

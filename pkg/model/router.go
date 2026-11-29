@@ -29,6 +29,7 @@ type Router struct {
 	openai        Inter
 	mistral       Inter
 	google        Inter
+	deepseek      Inter
 	modelsManager *create.UniversalModel
 	ctx           context.Context
 	db            DB
@@ -564,9 +565,20 @@ func NewModelRouter(ctx context.Context, db DB, options ...RouterOption) *Router
 		}
 	}
 
-	if router.openai == nil && router.mistral == nil && router.google == nil {
+	if router.deepseek != nil {
+		if deepseekModel, ok := router.deepseek.(interface{ SetUniversalModel(*create.UniversalModel) }); ok {
+			if router.modelsManager == nil {
+				log.Fatal("КРИТИЧЕСКАЯ ОШИБКА: modelsManager == nil, не можем установить UniversalModel!")
+			}
+			deepseekModel.SetUniversalModel(router.modelsManager)
+		} else {
+			log.Fatal("КРИТИЧЕСКАЯ ОШИБКА: DeepSeek модель не реализует метод SetUniversalModel!")
+		}
+	}
+
+	if router.openai == nil && router.mistral == nil && router.google == nil && router.deepseek == nil {
 		log.Fatal("не инициализирован ни один провайдер моделей " +
-			"(используйте openai.NewAsRouterOption(), mistral.NewAsRouterOption() или google.NewAsRouterOption())")
+			"(используйте openai.NewAsRouterOption(), mistral.NewAsRouterOption(), google.NewAsRouterOption() или deepseek.NewAsRouterOption())")
 	}
 
 	return router
@@ -638,6 +650,17 @@ func WithGoogleModel(model Inter) RouterOption {
 	}
 }
 
+// WithDeepSeekModel добавляет реализацию DeepSeek модели.
+func WithDeepSeekModel(model Inter) RouterOption {
+	return func(r *Router, _ context.Context, _ DB) error {
+		if model == nil {
+			return fmt.Errorf("DeepSeek модель не может быть nil")
+		}
+		r.deepseek = model
+		return nil
+	}
+}
+
 // HasOpenAI проверяет, инициализирован ли провайдер OpenAI
 func (r *Router) HasOpenAI() bool { return r.openai != nil }
 
@@ -647,9 +670,12 @@ func (r *Router) HasMistral() bool { return r.mistral != nil }
 // HasGoogle проверяет, инициализирован ли провайдер Google
 func (r *Router) HasGoogle() bool { return r.google != nil }
 
+// HasDeepSeek проверяет, инициализирован ли провайдер DeepSeek
+func (r *Router) HasDeepSeek() bool { return r.deepseek != nil }
+
 // GetAvailableProviders возвращает список доступных провайдеров
 func (r *Router) GetAvailableProviders() []string {
-	providers := make([]string, 0, 3)
+	providers := make([]string, 0, 4)
 	if r.openai != nil {
 		providers = append(providers, "OpenAI")
 	}
@@ -659,13 +685,16 @@ func (r *Router) GetAvailableProviders() []string {
 	if r.google != nil {
 		providers = append(providers, "Google")
 	}
+	if r.deepseek != nil {
+		providers = append(providers, "DeepSeek")
+	}
 	return providers
 }
 
 // forEachProvider вызывает fn для каждого инициализированного провайдера.
-// Порядок: OpenAI → Mistral → Google.
+// Порядок: OpenAI → Mistral → Google → DeepSeek.
 func (r *Router) forEachProvider(fn func(Inter)) {
-	for _, p := range []Inter{r.openai, r.mistral, r.google} {
+	for _, p := range []Inter{r.openai, r.mistral, r.google, r.deepseek} {
 		if p != nil {
 			fn(p)
 		}
@@ -690,6 +719,11 @@ func (r *Router) getModel(provider comdom.ProviderType) (Inter, error) {
 			return nil, fmt.Errorf("модель Google не инициализирована")
 		}
 		return r.google, nil
+	case comdom.ProviderDeepSeek:
+		if r.deepseek == nil {
+			return nil, fmt.Errorf("модель DeepSeek не инициализирована")
+		}
+		return r.deepseek, nil
 	default:
 		return nil, fmt.Errorf("неизвестный провайдер: %v", provider)
 	}
@@ -704,6 +738,8 @@ func (r *Router) GetProviderModel(provider comdom.ProviderType) any {
 		return r.mistral
 	case comdom.ProviderGoogle:
 		return r.google
+	case comdom.ProviderDeepSeek:
+		return r.deepseek
 	default:
 		return nil
 	}
@@ -723,6 +759,9 @@ func (r *Router) NewMessage(operator Operator, msgType string, content *AssistRe
 	}
 	if r.google != nil {
 		return r.google.NewMessage(operator, msgType, content, name, files...)
+	}
+	if r.deepseek != nil {
+		return r.deepseek.NewMessage(operator, msgType, content, name, files...)
 	}
 	// Fallback — только если ни один провайдер не инициализирован
 	return Message{
@@ -760,7 +799,7 @@ func (r *Router) GetOrSetRespGPT(assist Assistant, dialogID, respId uint64, resp
 
 // GetCh ищет канал по respId во всех провайдерах
 func (r *Router) GetCh(respId uint64) (*Ch, error) {
-	for _, p := range []Inter{r.openai, r.mistral, r.google} {
+	for _, p := range []Inter{r.openai, r.mistral, r.google, r.deepseek} {
 		if p == nil {
 			continue
 		}
@@ -773,7 +812,7 @@ func (r *Router) GetCh(respId uint64) (*Ch, error) {
 
 // GetRespIdBydialogID ищет respId по dialogID во всех провайдерах
 func (r *Router) GetRespIdByDialogID(dialogID uint64) (uint64, error) {
-	for _, p := range []Inter{r.openai, r.mistral, r.google} {
+	for _, p := range []Inter{r.openai, r.mistral, r.google, r.deepseek} {
 		if p == nil {
 			continue
 		}
@@ -791,7 +830,7 @@ func (r *Router) SaveAllContextDuringExit() {
 
 // Request направляет запрос к провайдеру, которому принадлежит диалог
 func (r *Router) Request(userID uint64, dialogID uint64, text string, files ...FileUpload) (AssistResponse, error) {
-	for _, p := range []Inter{r.openai, r.mistral, r.google} {
+	for _, p := range []Inter{r.openai, r.mistral, r.google, r.deepseek} {
 		if p == nil {
 			continue
 		}
@@ -835,7 +874,7 @@ func (r *Router) tryProviderStreaming(provider Inter, userID uint64, dialogID ui
 // RequestStreaming направляет streaming запрос к провайдеру диалога
 func (r *Router) RequestStreaming(userID uint64, dialogID uint64, text string,
 	onDelta func(delta string, done bool) error, files ...FileUpload) error {
-	for _, p := range []Inter{r.openai, r.mistral, r.google} {
+	for _, p := range []Inter{r.openai, r.mistral, r.google, r.deepseek} {
 		if found, err := r.tryProviderStreaming(p, userID, dialogID, text, onDelta, files...); found {
 			return err
 		}
@@ -894,6 +933,12 @@ func (r *Router) GetActiveUserManager(userID uint64) (Inter, error) {
 			return nil, fmt.Errorf("Google провайдер не реализует GoogleManager")
 		}
 		return manager, nil
+
+	case comdom.ProviderDeepSeek:
+		if r.deepseek == nil {
+			return nil, fmt.Errorf("DeepSeek провайдер не инициализирован")
+		}
+		return r.deepseek, nil
 
 	default:
 		return nil, fmt.Errorf("неизвестный провайдер: %s", provider)
@@ -965,7 +1010,7 @@ func (r *Router) getRealtimeProviderByRespId(respId uint64) (RealtimeProvider, b
 	if r.cascadeProvider != nil && r.cascadeProvider.hasCascadeSession(respId) {
 		return r.cascadeProvider, true
 	}
-	for _, p := range []Inter{r.openai, r.mistral, r.google} {
+	for _, p := range []Inter{r.openai, r.mistral, r.google, r.deepseek} {
 		if p == nil {
 			continue
 		}
@@ -1064,6 +1109,9 @@ func (r *Router) syncProviderModelsCatalog(userID uint64, union comdom.Union) {
 		return
 	}
 	if !union.ModelType.IsGeneral() && !union.ModelType.IsRealtime() {
+		return
+	}
+	if union.ModelType.IsRealtime() && !union.Provider.Supports(comdom.CapabilityRealtime) {
 		return
 	}
 
@@ -1255,6 +1303,8 @@ func (r *Router) UploadFileToProvider(userID uint64, provider comdom.ProviderTyp
 		return "", fmt.Errorf("Mistral провайдер не поддерживает загрузку файлов")
 	case comdom.ProviderGoogle:
 		return "", fmt.Errorf("Google провайдер не поддерживает загрузку файлов")
+	case comdom.ProviderDeepSeek:
+		return "", fmt.Errorf("DeepSeek провайдер не поддерживает загрузку файлов")
 	default:
 		return "", fmt.Errorf("неизвестный провайдер: %s", provider)
 	}
@@ -1287,6 +1337,8 @@ func (r *Router) DeleteFileFromProvider(userID uint64, provider comdom.ProviderT
 		return fmt.Errorf("Mistral провайдер не поддерживает удаление файлов")
 	case comdom.ProviderGoogle:
 		return fmt.Errorf("Google провайдер не поддерживает удаление файлов")
+	case comdom.ProviderDeepSeek:
+		return fmt.Errorf("DeepSeek провайдер не поддерживает удаление файлов")
 	default:
 		return fmt.Errorf("неизвестный провайдер: %s", provider)
 	}
@@ -1307,6 +1359,8 @@ func (r *Router) AddFileFromFromProvider(provider comdom.ProviderType, userID ui
 		return fmt.Errorf("Mistral провайдер не поддерживает добавление файлов")
 	case comdom.ProviderGoogle:
 		return fmt.Errorf("Google провайдер не поддерживает добавление файлов")
+	case comdom.ProviderDeepSeek:
+		return fmt.Errorf("DeepSeek провайдер не поддерживает добавление файлов")
 	default:
 		return fmt.Errorf("неизвестный провайдер: %s", provider)
 	}
@@ -1339,6 +1393,8 @@ func (r *Router) UploadDocumentWithEmbedding(userID uint64, provider, docName, c
 			return manager.UploadDocumentWithEmbedding(userID, docName, content, metadata)
 		}
 		return "", fmt.Errorf("OpenAI провайдер не поддерживает загрузку документов с эмбеддингами")
+	case comdom.ProviderDeepSeek:
+		return "", fmt.Errorf("DeepSeek провайдер не поддерживает эмбеддинги")
 	default:
 		return "", fmt.Errorf("провайдер %s не поддерживает эмбеддинги", provider)
 	}
@@ -1367,6 +1423,8 @@ func (r *Router) SearchSimilarDocuments(userID uint64, provider, query string, l
 			return manager.SearchSimilarDocuments(userID, query, limit)
 		}
 		return nil, fmt.Errorf("OpenAI провайдер не поддерживает поиск документов")
+	case comdom.ProviderDeepSeek:
+		return nil, fmt.Errorf("DeepSeek провайдер не поддерживает эмбеддинги")
 	default:
 		return nil, fmt.Errorf("провайдер %s не поддерживает эмбеддинги", provider)
 	}
@@ -1395,6 +1453,8 @@ func (r *Router) DeleteDocument(userID uint64, provider, docID string) error {
 			return manager.DeleteDocument(userID, docID)
 		}
 		return fmt.Errorf("OpenAI провайдер не поддерживает удаление документов")
+	case comdom.ProviderDeepSeek:
+		return fmt.Errorf("DeepSeek провайдер не поддерживает эмбеддинги")
 	default:
 		return fmt.Errorf("провайдер %s не поддерживает эмбеддинги", provider)
 	}
@@ -1443,6 +1503,8 @@ func (r *Router) ListUserDocuments(userID uint64, provider string) ([]comdom.Vec
 			return manager.ListUserDocuments(userID)
 		}
 		return nil, fmt.Errorf("OpenAI провайдер не поддерживает список документов")
+	case comdom.ProviderDeepSeek:
+		return nil, fmt.Errorf("DeepSeek провайдер не поддерживает эмбеддинги")
 	default:
 		return nil, fmt.Errorf("провайдер %s не поддерживает эмбеддинги", provider)
 	}

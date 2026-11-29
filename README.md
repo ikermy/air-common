@@ -217,11 +217,14 @@ func main() {
 		model.WithDialogSaver(e),
 		openai.NewAsRouterOption(),
 		mistral.NewAsRouterOption(),
-		google.NewAsRouterOption())
+		google.NewAsRouterOption(),
+		deepseek.NewAsRouterOption())
 }
 ```
 
-Specific AI providers are connected through router options and the corresponding `pkg/model/openai`, `pkg/model/mistral`, and `pkg/model/google` packages.
+Specific AI providers are connected through router options and the corresponding `pkg/model/openai`, `pkg/model/mistral`, `pkg/model/google`, and `pkg/model/deepseek` packages.
+
+DeepSeek is a text-only LLM provider (`capability: llm`): it supports chat, streaming, JSON output, and function calling, but has no native realtime, TTS, STT, or embeddings. It can still act as the LLM stage of the ElevenLabs voice cascade (STT → DeepSeek → TTS).
 
 ElevenLabs is a voice-only provider: it is not an LLM provider and has no `Inter`/router option; it is enabled through the model's voice configuration (`UniversalModelData.Voice`) on top of any active LLM provider. The client is kept in `pkg/model/elevenlabs`, a leaf package that does not depend on its parent `pkg/model`.
 

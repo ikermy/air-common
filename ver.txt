@@ -1,2 +1,2 @@
-v2.1.0
-release: air-common v2.1.0 (air.v1 proto + Go/TS codegen)
+v2.2.0
+release: air-common v2.2.0 (DeepSeek text LLM provider)

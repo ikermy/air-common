@@ -19,6 +19,8 @@ const (
 	GoogleAgentsURL = "https://generativelanguage.googleapis.com/v1beta"
 	// OpenAI API settings
 	OpenAIAgentsURL = "https://api.openai.com/v1"
+	// DeepSeek API settings (OpenAI-compatible Chat Completions)
+	DeepSeekBaseURL = "https://api.deepseek.com"
 	// ElevenLabs API settings
 	ElevenLabsBaseURL        = "https://api.elevenlabs.io/v1"
 	ElevenLabsRealtimeSTTURL = "wss://api.elevenlabs.io/v1/speech-to-text/realtime"

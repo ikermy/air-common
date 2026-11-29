@@ -338,3 +338,36 @@ func TestMistralSpecializedModelFilters(t *testing.T) {
 		t.Fatalf("TTS filter = %v", got)
 	}
 }
+
+func TestFetchDeepSeekModels(t *testing.T) {
+	client := &Client{HTTPClient: &http.Client{
+		Transport: roundTripFunc(func(req *http.Request) (*http.Response, error) {
+			if req.Header.Get("Authorization") != "Bearer test-key" {
+				t.Fatalf("unexpected Authorization header: %q", req.Header.Get("Authorization"))
+			}
+			if req.URL.Path != "/models" {
+				t.Fatalf("unexpected path: %s", req.URL.Path)
+			}
+			return &http.Response{
+				StatusCode: http.StatusOK,
+				Body: io.NopCloser(strings.NewReader(`{
+					"data": [
+						{"id":"deepseek-chat"},
+						{"id":"deepseek-reasoner"},
+						{"id":"deepseek-embedding"},
+						{"id":"deepseek-realtime"}
+					]
+				}`)),
+			}, nil
+		}),
+	}, DeepSeekBaseURL: "https://deepseek.test"}
+
+	got, err := client.generalDeepSeekModels(context.Background(), "test-key")
+	if err != nil {
+		t.Fatalf("generalDeepSeekModels() error: %v", err)
+	}
+	want := []string{"deepseek-chat", "deepseek-reasoner"}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("generalDeepSeekModels() = %v, want %v", got, want)
+	}
+}
