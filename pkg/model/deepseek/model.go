@@ -23,7 +23,8 @@ import (
 type DB = comdb.Exterior
 
 // Model управляет текстовыми моделями DeepSeek и респондентами.
-// DeepSeek не поддерживает native realtime/TTS/STT/embeddings.
+// DeepSeek не поддерживает native realtime/TTS/embeddings; batch-STT
+// доступен через /v1/tools/asr (без streaming).
 type Model struct {
 	ctx            context.Context
 	cancel         context.CancelFunc
@@ -336,9 +337,17 @@ func (m *Model) CleanDialogData(dialogID uint64) {
 // DeleteTempFile — у DeepSeek нет временных файлов.
 func (m *Model) DeleteTempFile(_ uint64, _ string) error { return nil }
 
-// TranscribeAudio не поддерживается DeepSeek.
-func (m *Model) TranscribeAudio(_ uint64, _ []byte, _ string) (string, error) {
-	return "", fmt.Errorf("DeepSeek не поддерживает транскрипцию аудио")
+// TranscribeAudio выполняет batch-STT через DeepSeek /v1/tools/asr.
+// Поддерживаются WAV (16-bit PCM) и Ogg Opus, до 120 секунд; streaming нет.
+func (m *Model) TranscribeAudio(userID uint64, audioData []byte, fileName string) (string, error) {
+	if m.client == nil {
+		return "", fmt.Errorf("DeepSeek клиент не инициализирован")
+	}
+	text, err := m.client.TranscribeAudio(m.ctx, userID, audioData, fileName)
+	if err != nil {
+		return "", fmt.Errorf("ошибка транскрипции DeepSeek: %w", err)
+	}
+	return text, nil
 }
 
 // CleanUp запускает фоновую очистку.

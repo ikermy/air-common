@@ -217,7 +217,7 @@ func main() {
 
 Конкретные AI-провайдеры подключаются через опции маршрутизатора и соответствующие пакеты `pkg/model/openai`, `pkg/model/mistral`, `pkg/model/google` и `pkg/model/deepseek`.
 
-DeepSeek — текстовый LLM-провайдер (`capability: llm`): поддерживает чат, streaming, JSON-ответы и function calling, но не имеет нативных realtime, TTS, STT и эмбеддингов. При этом он может быть LLM-звеном голосового каскада ElevenLabs (STT → DeepSeek → TTS).
+DeepSeek — LLM-провайдер (`capabilities: llm, stt`): поддерживает чат, streaming, JSON-ответы, function calling, а также batch-STT через `/v1/tools/asr` (WAV 16-bit PCM или Ogg Opus, до 120 секунд; streaming-STT нет). Нативных realtime, TTS и эмбеддингов нет. При этом он может быть LLM-звеном голосового каскада ElevenLabs (STT → DeepSeek → TTS).
 
 ElevenLabs — voice-only-провайдер: он не является LLM-провайдером и не реализует контракт `Inter`/router-опцию, а включается через голосовую конфигурацию модели (`UniversalModelData.Voice`) поверх любого активного LLM-провайдера. Клиент вынесен в `pkg/model/elevenlabs` — leaf-пакет, не зависящий от родительского `pkg/model`.
 

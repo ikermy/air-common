@@ -1,4 +1,4 @@
--- DeepSeek provider: text-only LLM (no realtime/TTS/STT/embeddings).
+-- DeepSeek provider: LLM with batch STT (no realtime/TTS/embeddings).
 -- Provider.Id must match comdom.ProviderDeepSeek (5).
 INSERT INTO `model_providers` (`Id`, `Name`, `Code`, `IsActive`)
 VALUES (5, 'deepseek', 'deepseek', 1)

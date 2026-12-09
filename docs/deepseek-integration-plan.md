@@ -2,13 +2,14 @@
 
 ## 1. Границы и целевая функциональность (MVP)
 
-DeepSeek подключается как **текстовый LLM-провайдер**:
+DeepSeek подключается как **LLM-провайдер с batch-STT**:
 
 - Поддерживается: `CapabilityLLM` — обычный запрос, streaming, история диалога, system prompt, tool/function calling, JSON-ответ.
-- Не поддерживается нативно: `Realtime`, `TTS`, `STT`, `VoiceClone`, `Music`, `SpeechToSpeech`.
-- Голос работает только через каскад: **ElevenLabs STT → DeepSeek LLM → ElevenLabs TTS**.
+- Поддерживается: `CapabilitySTT` — batch-распознавание через `/v1/tools/asr` (WAV 16-bit PCM или Ogg Opus, до 120 секунд, язык определяется автоматически). Streaming-STT нет.
+- Не поддерживается нативно: `Realtime`, `TTS`, `VoiceClone`, `Music`, `SpeechToSpeech`.
+- Голосовой каскад: **ElevenLabs STT → DeepSeek LLM → ElevenLabs TTS** или активный DeepSeek STT → DeepSeek LLM → ElevenLabs TTS.
 - RAG/эмбеддинги: у DeepSeek нет embeddings API. В MVP RAG отключается; позже можно сделать fallback на OpenAI embeddings.
-- Нативное realtime-аудио и транскрипция должны возвращать явную ошибку «не поддерживается», а не падать.
+- Нативное realtime-аудио возвращает явную ошибку «не поддерживается», а не падает; batch-STT работает.
 
 Ключевое техническое отличие: текущий OpenAI-провайдер использует **Responses API** (`/responses`), а DeepSeek — **Chat Completions API** (`/chat/completions`). Поэтому переиспользовать `pkg/model/openai` напрямую нельзя, нужен отдельный клиент.
 
@@ -30,7 +31,7 @@ DeepSeek подключается как **текстовый LLM-провайд
 
    ```go
    case ProviderDeepSeek:
-       return []Capability{CapabilityLLM}
+       return []Capability{CapabilityLLM, CapabilitySTT}
    ```
 
 5. Обновить комментарий про числовые ID `1..4` → `1..5` (`UnmarshalJSON`, строка ~56).
@@ -177,7 +178,7 @@ return comdom.UMCR{
   - `RequestStreaming`
   - `CleanDialogData`
   - `DeleteTempFile` — вернуть `nil` или явную ошибку.
-  - `TranscribeAudio` — явная ошибка «DeepSeek не поддерживает STT».
+  - `TranscribeAudio` — batch-STT через `DeepSeekAgentClient.TranscribeAudio` (`/v1/tools/asr`).
   - `CleanUp`
   - `DisconnectUser`
   - `InvalidateUserAgentConfigCache`
@@ -288,7 +289,8 @@ return comdom.UMCR{
 | Нет `json_schema` | `json_object` + схема в system prompt + валидация/retry |
 | `deepseek-reasoner` может не поддерживать tools/JSON | Матрица возможностей по имени модели, fallback на `deepseek-chat` или явная ошибка |
 | Нет embeddings | RAG отключить в MVP; позже fallback на OpenAI embeddings |
-| Нет realtime/TTS/STT | Явные ошибки + голос только через ElevenLabs-каскад |
+| Нет realtime/TTS | Явные ошибки + голос только через ElevenLabs-каскад |
+| STT только batch (нет streaming) | `TranscribeAudio` через `/v1/tools/asr`; realtime-транскрипция неподдерживается |
 | `INNER JOIN realtime_models` ломает default-модель | Перейти на `LEFT JOIN` |
 | Миграции на шардах/reference | Применить миграцию ко всем БД, обновить кэш reference-данных |
 | Учёт токенов | Маппинг `prompt_tokens`/`completion_tokens`/`prompt_cache_hit_tokens` в существующую модель usage |
@@ -311,9 +313,10 @@ return comdom.UMCR{
 
 ## 12. Критерии готовности
 
-- DeepSeek виден в `AllProviders` и `GetProviderCapabilities()` как `llm`.
+- DeepSeek виден в `AllProviders` и `GetProviderCapabilities()` как `llm`, `stt`.
 - Пользователь может сохранить API-ключ, синхронизировать `deepseek-chat` / `deepseek-reasoner`, создать модель и вести текстовый диалог.
 - Работает streaming и tool/function calling.
+- Работает batch-STT через `/v1/tools/asr` (WAV/Ogg Opus, до 120 с).
 - Голосовой каскад STT → DeepSeek → TTS работает при `realtime_backend=elevenlabs`.
-- Нативные realtime/TTS/STT для DeepSeek возвращают понятную ошибку.
+- Нативные realtime/TTS для DeepSeek возвращают понятную ошибку.
 - Существующие провайдеры не деградировали, все тесты и линтер зелёные.

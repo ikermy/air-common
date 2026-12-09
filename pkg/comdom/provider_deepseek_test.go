@@ -28,10 +28,12 @@ func TestProviderDeepSeekCapabilities(t *testing.T) {
 	if !ProviderDeepSeek.Supports(CapabilityLLM) {
 		t.Fatalf("DeepSeek must support LLM")
 	}
+	if !ProviderDeepSeek.Supports(CapabilitySTT) {
+		t.Fatalf("DeepSeek must support batch STT")
+	}
 	for _, c := range []Capability{
 		CapabilityRealtime,
 		CapabilityTTS,
-		CapabilitySTT,
 		CapabilityVoiceClone,
 		CapabilityMusic,
 		CapabilitySpeechToSpeech,

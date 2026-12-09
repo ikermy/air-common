@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"mime/multipart"
 	"net/http"
 	"strings"
 	"time"
@@ -270,6 +271,63 @@ func (c *DeepSeekAgentClient) CreateChatCompletionStream(
 		return usage, fmt.Errorf("ошибка чтения SSE DeepSeek: %w", err)
 	}
 	return usage, nil
+}
+
+// DeepSeekTranscriptionResponse — ответ /v1/tools/asr.
+type DeepSeekTranscriptionResponse struct {
+	RequestID  string `json:"request_id"`
+	Text       string `json:"text"`
+	DurationMS int    `json:"duration_ms"`
+}
+
+// TranscribeAudio выполняет batch-STT через endpoint /v1/tools/asr.
+// Принимает WAV (16-bit PCM) или Ogg Opus, длительность до 120 секунд.
+// Потоковый (streaming) STT DeepSeek не поддерживает.
+func (c *DeepSeekAgentClient) TranscribeAudio(ctx context.Context, userID uint64, audioData []byte, fileName string) (string, error) {
+	if len(audioData) == 0 {
+		return "", fmt.Errorf("пустые аудиоданные")
+	}
+	if strings.TrimSpace(fileName) == "" {
+		fileName = "audio.wav"
+	}
+
+	var buf bytes.Buffer
+	writer := multipart.NewWriter(&buf)
+	part, err := writer.CreateFormFile("file", fileName)
+	if err != nil {
+		return "", fmt.Errorf("создание multipart file: %w", err)
+	}
+	if _, err := part.Write(audioData); err != nil {
+		return "", fmt.Errorf("запись аудиоданных: %w", err)
+	}
+	if err := writer.Close(); err != nil {
+		return "", fmt.Errorf("закрытие multipart: %w", err)
+	}
+
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, c.url+"/v1/tools/asr", &buf)
+	if err != nil {
+		return "", fmt.Errorf("создание запроса DeepSeek ASR: %w", err)
+	}
+	req.Header.Set("Authorization", "Bearer "+c.resolveKey(userID))
+	req.Header.Set("Content-Type", writer.FormDataContentType())
+	req.Header.Set("Accept", "application/json")
+
+	resp, err := c.httpClient.Do(req)
+	if err != nil {
+		return "", comerrors.NewProviderTransportError(comdom.ProviderDeepSeek, err)
+	}
+	defer func() { _ = resp.Body.Close() }()
+
+	if resp.StatusCode >= 400 {
+		bodyBytes, _ := io.ReadAll(resp.Body)
+		return "", comerrors.NewProviderError(comdom.ProviderDeepSeek, resp.StatusCode, strings.TrimSpace(string(bodyBytes)), nil)
+	}
+
+	var result DeepSeekTranscriptionResponse
+	if err := json.NewDecoder(resp.Body).Decode(&result); err != nil {
+		return "", fmt.Errorf("ошибка разбора ответа DeepSeek ASR: %w", err)
+	}
+	return result.Text, nil
 }
 
 // ============================================================================
