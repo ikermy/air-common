@@ -1,2 +1,2 @@
-v2.2.2
-feat(deepseek): implement batch STT support in DeepSeek provider
+v2.2.3
+feat(deepseek): add batch TTS support and voice cascade integration
