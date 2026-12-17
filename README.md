@@ -224,7 +224,7 @@ func main() {
 
 Specific AI providers are connected through router options and the corresponding `pkg/model/openai`, `pkg/model/mistral`, `pkg/model/google`, and `pkg/model/deepseek` packages.
 
-DeepSeek is an LLM provider (`capabilities: llm, stt`): it supports chat, streaming, JSON output, and function calling, plus batch STT via `/v1/tools/asr` (WAV 16-bit PCM or Ogg Opus, up to 120 s; no streaming STT). It has no native realtime, TTS, or embeddings. It can also act as the LLM stage of the ElevenLabs voice cascade (STT → DeepSeek → TTS).
+DeepSeek is an LLM provider (`capabilities: llm, tts, stt`): it supports chat, streaming, JSON output, and function calling, plus batch STT via `/v1/tools/asr` (WAV 16-bit PCM or Ogg Opus, up to 120 s / 8 MB; no streaming STT) and batch TTS via `/v1/tools/tts` (pcm 16-bit mono 24 kHz or wav; voices `stella` / `tide`; no Russian language, up to 10 000 billing characters). It has no native realtime or embeddings, and no streaming voice WebSocket TTS client yet. It can act as the LLM stage of the ElevenLabs voice cascade (STT → DeepSeek → TTS) and as the TTS stage of the cascade when `voice.tts_backend = deepseek` (ElevenLabs realtime STT → LLM → DeepSeek TTS).
 
 ElevenLabs is a voice-only provider: it is not an LLM provider and has no `Inter`/router option; it is enabled through the model's voice configuration (`UniversalModelData.Voice`) on top of any active LLM provider. The client is kept in `pkg/model/elevenlabs`, a leaf package that does not depend on its parent `pkg/model`.
 

@@ -1,2 +1,2 @@
-v2.2.1
-release: air-common v2.2.1 (security: gorilla/websocket + Go 1.27.4)
+v2.2.2
+feat(deepseek): implement batch STT support in DeepSeek provider

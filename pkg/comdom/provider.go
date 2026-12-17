@@ -158,7 +158,7 @@ func (p ProviderType) Capabilities() []Capability {
 	case ProviderElevenLabs:
 		return []Capability{CapabilityTTS, CapabilitySTT, CapabilityVoiceClone, CapabilityMusic, CapabilitySpeechToSpeech}
 	case ProviderDeepSeek:
-		return []Capability{CapabilityLLM, CapabilitySTT}
+		return []Capability{CapabilityLLM, CapabilityTTS, CapabilitySTT}
 	default:
 		return nil
 	}

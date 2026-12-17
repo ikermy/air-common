@@ -6,6 +6,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 )
 
@@ -130,5 +131,149 @@ func TestDeepSeekTranscribeAudio(t *testing.T) {
 	}
 	if gotFile != "wav-data" {
 		t.Fatalf("file body=%q, want wav-data", gotFile)
+	}
+}
+
+func TestDeepSeekTranscribeAudioRejectsOversize(t *testing.T) {
+	client := NewDeepSeekAgentClient(context.Background())
+	client.SetBaseURL("http://127.0.0.1:1")
+	client.SetKeyResolver(func(uint64) string { return "test-key" })
+
+	data := make([]byte, DeepSeekASRMaxBytes+1)
+	if _, err := client.TranscribeAudio(context.Background(), 1, data, "a.wav"); err == nil {
+		t.Fatal("oversized audio must be rejected")
+	}
+}
+
+func TestDeepSeekBillingChars(t *testing.T) {
+	if got := DeepSeekBillingChars("你好"); got != 4 {
+		t.Fatalf("billing chars for 你好 = %d, want 4", got)
+	}
+	if got := DeepSeekBillingChars("hi 42"); got != 5 {
+		t.Fatalf("billing chars for %q = %d, want 5", "hi 42", got)
+	}
+}
+
+func TestDeepSeekSynthesizeSpeech(t *testing.T) {
+	var gotAuth string
+	var gotReq DeepSeekTTSRequest
+	var gotPath string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		gotPath = r.URL.Path
+		gotAuth = r.Header.Get("Authorization")
+		if err := json.NewDecoder(r.Body).Decode(&gotReq); err != nil {
+			t.Fatalf("decode request: %v", err)
+		}
+		w.Header().Set("Content-Type", "audio/wav")
+		_, _ = w.Write([]byte{1, 2, 3, 4})
+	}))
+	defer srv.Close()
+
+	client := NewDeepSeekAgentClient(context.Background())
+	client.SetBaseURL(srv.URL)
+	client.SetKeyResolver(func(uint64) string { return "test-key" })
+
+	body, contentType, err := client.SynthesizeSpeech(context.Background(), 1, DeepSeekTTSRequest{
+		Text:   "привет",
+		Voice:  "tide",
+		Format: "wav",
+	})
+	if err != nil {
+		t.Fatalf("SynthesizeSpeech error: %v", err)
+	}
+	defer func() { _ = body.Close() }()
+	data, _ := io.ReadAll(body)
+	if len(data) != 4 {
+		t.Fatalf("audio len=%d, want 4", len(data))
+	}
+	if gotPath != "/v1/tools/tts" {
+		t.Fatalf("path=%q, want /v1/tools/tts", gotPath)
+	}
+	if gotAuth != "Bearer test-key" {
+		t.Fatalf("Authorization=%q, want Bearer test-key", gotAuth)
+	}
+	if gotReq.Text != "привет" || gotReq.Voice != "tide" || gotReq.Format != "wav" {
+		t.Fatalf("unexpected request: %+v", gotReq)
+	}
+	if contentType != "audio/wav" {
+		t.Fatalf("contentType=%q, want audio/wav", contentType)
+	}
+}
+
+func TestDeepSeekSynthesizeSpeechDefaultsAndValidation(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var req DeepSeekTTSRequest
+		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+			t.Fatalf("decode request: %v", err)
+		}
+		if req.Voice != DeepSeekTTSVoiceStella || req.Format != DeepSeekTTSFormatPCM {
+			t.Fatalf("unexpected defaults: %+v", req)
+		}
+		w.Header().Set("Content-Type", "application/octet-stream")
+		_, _ = w.Write([]byte{1, 2})
+	}))
+	defer srv.Close()
+
+	client := NewDeepSeekAgentClient(context.Background())
+	client.SetBaseURL(srv.URL)
+	client.SetKeyResolver(func(uint64) string { return "test-key" })
+
+	body, contentType, err := client.SynthesizeSpeech(context.Background(), 1, DeepSeekTTSRequest{Text: "hello"})
+	if err != nil {
+		t.Fatalf("SynthesizeSpeech error: %v", err)
+	}
+	_ = body.Close()
+	if contentType != "audio/pcm" {
+		t.Fatalf("contentType=%q, want audio/pcm", contentType)
+	}
+
+	if _, _, err := client.SynthesizeSpeech(context.Background(), 1, DeepSeekTTSRequest{Text: "  "}); err == nil {
+		t.Fatal("empty text must be rejected")
+	}
+	if _, _, err := client.SynthesizeSpeech(context.Background(), 1, DeepSeekTTSRequest{Text: "hi", Voice: "unknown"}); err == nil {
+		t.Fatal("unknown voice must be rejected")
+	}
+	if _, _, err := client.SynthesizeSpeech(context.Background(), 1, DeepSeekTTSRequest{Text: "hi", Format: "opus"}); err == nil {
+		t.Fatal("opus over HTTP must be rejected")
+	}
+	if _, _, err := client.SynthesizeSpeech(context.Background(), 1, DeepSeekTTSRequest{Text: strings.Repeat("a", DeepSeekTTSMaxBillingChars+1)}); err == nil {
+		t.Fatal("too long text must be rejected")
+	}
+}
+
+func TestDeepSeekSynthesizeSpeechStream(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var req DeepSeekTTSRequest
+		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+			t.Fatalf("decode request: %v", err)
+		}
+		if req.Format != DeepSeekTTSFormatPCM {
+			t.Fatalf("stream format=%q, want pcm", req.Format)
+		}
+		w.Header().Set("Content-Type", "audio/pcm")
+		_, _ = w.Write([]byte{1, 2, 3, 4, 5})
+	}))
+	defer srv.Close()
+
+	client := NewDeepSeekAgentClient(context.Background())
+	client.SetBaseURL(srv.URL)
+	client.SetKeyResolver(func(uint64) string { return "test-key" })
+
+	chunks, err := client.SynthesizeSpeechStream(context.Background(), 1, DeepSeekTTSRequest{
+		Text:   "hello",
+		Format: "wav",
+	})
+	if err != nil {
+		t.Fatalf("SynthesizeSpeechStream error: %v", err)
+	}
+	var all []byte
+	for chunk := range chunks {
+		if len(chunk)%2 != 0 {
+			t.Fatalf("chunk len=%d must be even", len(chunk))
+		}
+		all = append(all, chunk...)
+	}
+	if len(all) != 4 {
+		t.Fatalf("streamed len=%d, want 4 aligned bytes", len(all))
 	}
 }

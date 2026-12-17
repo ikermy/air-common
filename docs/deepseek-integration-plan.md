@@ -2,12 +2,13 @@
 
 ## 1. Границы и целевая функциональность (MVP)
 
-DeepSeek подключается как **LLM-провайдер с batch-STT**:
+DeepSeek подключается как **LLM-провайдер с batch-STT и batch-TTS**:
 
 - Поддерживается: `CapabilityLLM` — обычный запрос, streaming, история диалога, system prompt, tool/function calling, JSON-ответ.
-- Поддерживается: `CapabilitySTT` — batch-распознавание через `/v1/tools/asr` (WAV 16-bit PCM или Ogg Opus, до 120 секунд, язык определяется автоматически). Streaming-STT нет.
-- Не поддерживается нативно: `Realtime`, `TTS`, `VoiceClone`, `Music`, `SpeechToSpeech`.
-- Голосовой каскад: **ElevenLabs STT → DeepSeek LLM → ElevenLabs TTS** или активный DeepSeek STT → DeepSeek LLM → ElevenLabs TTS.
+- Поддерживается: `CapabilitySTT` — batch-распознавание через `/v1/tools/asr` (WAV 16-bit PCM или Ogg Opus, до 120 секунд / 8 МБ, язык определяется автоматически). Streaming-STT нет.
+- Поддерживается: `CapabilityTTS` — batch-синтез через `/v1/tools/tts` (pcm 16-bit mono 24 кГц или wav; голоса `stella`/`tide`; до 10 000 биллинговых символов; русского языка нет). WebSocket-клиент потокового TTS пока не реализован.
+- Не поддерживается нативно: `Realtime`, `VoiceClone`, `Music`, `SpeechToSpeech`.
+- Голосовой каскад: **ElevenLabs STT → DeepSeek LLM → ElevenLabs/DeepSeek TTS** или активный DeepSeek STT → DeepSeek LLM → ElevenLabs/DeepSeek TTS.
 - RAG/эмбеддинги: у DeepSeek нет embeddings API. В MVP RAG отключается; позже можно сделать fallback на OpenAI embeddings.
 - Нативное realtime-аудио возвращает явную ошибку «не поддерживается», а не падает; batch-STT работает.
 
@@ -243,7 +244,7 @@ return comdom.UMCR{
 
 ## 8. API, capability и документация
 
-- `Router.GetProviderCapabilities()` уже строится из `comdom.AllProviders`, поэтому DeepSeek автоматически появится как `{"deepseek":["llm"]}`.
+- `Router.GetProviderCapabilities()` уже строится из `comdom.AllProviders`, поэтому DeepSeek автоматически появится как `{"deepseek":["llm","tts","stt"]}`.
 - `ProvidersWithApiKeys` также автоматически подхватит DeepSeek через `AllProviders`.
 - Проверить API создания модели: при `Realtime=false` DeepSeek не должен требовать realtime-модель.
 - Обновить:
@@ -289,7 +290,7 @@ return comdom.UMCR{
 | Нет `json_schema` | `json_object` + схема в system prompt + валидация/retry |
 | `deepseek-reasoner` может не поддерживать tools/JSON | Матрица возможностей по имени модели, fallback на `deepseek-chat` или явная ошибка |
 | Нет embeddings | RAG отключить в MVP; позже fallback на OpenAI embeddings |
-| Нет realtime/TTS | Явные ошибки + голос только через ElevenLabs-каскад |
+| Нет realtime; TTS только batch без русского | Явные ошибки для realtime + batch TTS через `/v1/tools/tts`; голос через ElevenLabs-каскад (TTS-звено может быть DeepSeek при `tts_backend=deepseek`) |
 | STT только batch (нет streaming) | `TranscribeAudio` через `/v1/tools/asr`; realtime-транскрипция неподдерживается |
 | `INNER JOIN realtime_models` ломает default-модель | Перейти на `LEFT JOIN` |
 | Миграции на шардах/reference | Применить миграцию ко всем БД, обновить кэш reference-данных |
@@ -313,10 +314,11 @@ return comdom.UMCR{
 
 ## 12. Критерии готовности
 
-- DeepSeek виден в `AllProviders` и `GetProviderCapabilities()` как `llm`, `stt`.
+- DeepSeek виден в `AllProviders` и `GetProviderCapabilities()` как `llm`, `tts`, `stt`.
 - Пользователь может сохранить API-ключ, синхронизировать `deepseek-chat` / `deepseek-reasoner`, создать модель и вести текстовый диалог.
 - Работает streaming и tool/function calling.
-- Работает batch-STT через `/v1/tools/asr` (WAV/Ogg Opus, до 120 с).
-- Голосовой каскад STT → DeepSeek → TTS работает при `realtime_backend=elevenlabs`.
-- Нативные realtime/TTS для DeepSeek возвращают понятную ошибку.
+- Работает batch-STT через `/v1/tools/asr` (WAV/Ogg Opus, до 120 с / 8 МБ).
+- Работает batch-TTS через `/v1/tools/tts` (pcm/wav, голоса `stella`/`tide`, до 10 000 биллинговых символов).
+- Голосовой каскад STT → DeepSeek → TTS работает при `realtime_backend=elevenlabs`; при `tts_backend=deepseek` TTS-звено каскада идёт через DeepSeek.
+- Нативный realtime для DeepSeek возвращает понятную ошибку.
 - Существующие провайдеры не деградировали, все тесты и линтер зелёные.

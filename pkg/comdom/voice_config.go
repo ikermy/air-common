@@ -5,8 +5,8 @@ package comdom
 // ElevenLabs может озвучивать/распознавать речь для диалога OpenAI/Mistral/Google.
 type VoiceConfig struct {
 	// Выбор backend на каждую голосовую стадию.
-	TTSBackend      *ProviderType `json:"tts_backend,omitempty"`      // elevenlabs | mistral | openai | google
-	STTBackend      *ProviderType `json:"stt_backend,omitempty"`      // elevenlabs | mistral | openai | google
+	TTSBackend      *ProviderType `json:"tts_backend,omitempty"`      // elevenlabs | mistral | openai | google | deepseek
+	STTBackend      *ProviderType `json:"stt_backend,omitempty"`      // elevenlabs | mistral | openai | google | deepseek
 	RealtimeBackend *ProviderType `json:"realtime_backend,omitempty"` // native (nil) | elevenlabs (cascade)
 	MusicBackend    *ProviderType `json:"music_backend,omitempty"`    // elevenlabs
 

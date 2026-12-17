@@ -187,6 +187,81 @@ func (r *Router) elevenLabsVoiceClient(userID uint64) (*elevenlabs.Client, error
 	return elevenlabs.NewClient(apiKey), nil
 }
 
+func (r *Router) deepSeekVoiceClient(userID uint64) (*create.DeepSeekAgentClient, error) {
+	if r.db == nil {
+		return nil, fmt.Errorf("БД не инициализирована")
+	}
+	apiKey, err := r.db.GetUserAPIKey(userID, comdom.ProviderDeepSeek)
+	if err != nil {
+		return nil, err
+	}
+	apiKey = strings.TrimSpace(apiKey)
+	if apiKey == "" {
+		return nil, fmt.Errorf("API-ключ DeepSeek не настроен")
+	}
+	ctx := r.ctx
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	client := create.NewDeepSeekAgentClient(ctx)
+	client.SetKeyResolver(func(uint64) string { return apiKey })
+	return client, nil
+}
+
+func deepSeekVoices() []comdom.Voice {
+	female := "female"
+	male := "male"
+	stellaDesc := "Женский голос DeepSeek TTS"
+	tideDesc := "Мужской голос DeepSeek TTS"
+	return []comdom.Voice{
+		{
+			ID:          create.DeepSeekTTSVoiceStella,
+			Name:        "Stella",
+			Gender:      &female,
+			Description: &stellaDesc,
+			Tags:        []string{"preset"},
+		},
+		{
+			ID:          create.DeepSeekTTSVoiceTide,
+			Name:        "Tide",
+			Gender:      &male,
+			Description: &tideDesc,
+			Tags:        []string{"preset"},
+		},
+	}
+}
+
+func deepSeekTTSRequestFromElevenLabs(req elevenlabs.SynthesizeRequest, streaming bool) (create.DeepSeekTTSRequest, error) {
+	format := strings.ToLower(strings.TrimSpace(req.Format))
+	switch {
+	case format == "" || format == create.DeepSeekTTSFormatPCM || strings.HasPrefix(format, "pcm_"):
+		format = create.DeepSeekTTSFormatPCM
+	case format == create.DeepSeekTTSFormatWAV || strings.HasPrefix(format, "wav_"):
+		if streaming {
+			return create.DeepSeekTTSRequest{}, fmt.Errorf("DeepSeek TTS streaming поддерживает только формат pcm")
+		}
+		format = create.DeepSeekTTSFormatWAV
+	case format == create.DeepSeekTTSFormatOpus || strings.HasPrefix(format, "opus_"):
+		return create.DeepSeekTTSRequest{}, fmt.Errorf("DeepSeek TTS по HTTP не поддерживает формат %q: доступны pcm и wav", req.Format)
+	default:
+		return create.DeepSeekTTSRequest{}, fmt.Errorf("формат %q не поддерживается DeepSeek TTS", req.Format)
+	}
+
+	voice := strings.ToLower(strings.TrimSpace(req.VoiceID))
+	if voice == "" {
+		voice = create.DeepSeekTTSVoiceStella
+	}
+	if voice != create.DeepSeekTTSVoiceStella && voice != create.DeepSeekTTSVoiceTide {
+		return create.DeepSeekTTSRequest{}, fmt.Errorf("голос %q не поддерживается DeepSeek TTS (доступны stella, tide)", req.VoiceID)
+	}
+
+	return create.DeepSeekTTSRequest{
+		Text:   req.Text,
+		Voice:  voice,
+		Format: format,
+	}, nil
+}
+
 // ListVoices возвращает голоса выбранного voice-backend.
 func (r *Router) ListVoices(userID uint64, backend comdom.ProviderType, limit, offset int, voiceType string) (comdom.VoiceList, error) {
 	switch backend {
@@ -210,6 +285,30 @@ func (r *Router) ListVoices(userID uint64, backend comdom.ProviderType, limit, o
 			page = offset/limit + 1
 		}
 		return comdom.VoiceList{Items: items, Page: page, PageSize: limit, Total: len(items), TotalPages: 1}, nil
+	case comdom.ProviderDeepSeek:
+		voices := deepSeekVoices()
+		total := len(voices)
+		if limit <= 0 {
+			return comdom.VoiceList{Items: voices, Page: 1, PageSize: total, Total: total, TotalPages: 1}, nil
+		}
+		if offset < 0 {
+			offset = 0
+		}
+		if offset > total {
+			offset = total
+		}
+		end := offset + limit
+		if end > total {
+			end = total
+		}
+		totalPages := (total + limit - 1) / limit
+		return comdom.VoiceList{
+			Items:      voices[offset:end],
+			Page:       offset/limit + 1,
+			PageSize:   limit,
+			Total:      total,
+			TotalPages: totalPages,
+		}, nil
 	default:
 		return comdom.VoiceList{}, fmt.Errorf("провайдер %s не поддерживает голоса", backend)
 	}
@@ -230,6 +329,13 @@ func (r *Router) GetVoice(userID uint64, backend comdom.ProviderType, voiceID st
 			return comdom.Voice{}, err
 		}
 		return mapElevenLabsVoice(voice), nil
+	case comdom.ProviderDeepSeek:
+		for _, v := range deepSeekVoices() {
+			if v.ID == voiceID {
+				return v, nil
+			}
+		}
+		return comdom.Voice{}, fmt.Errorf("голос %s не найден у провайдера deepseek", voiceID)
 	default:
 		return comdom.Voice{}, fmt.Errorf("провайдер %s не поддерживает голоса", backend)
 	}
@@ -389,6 +495,8 @@ func (r *Router) GetVoiceSample(userID uint64, backend comdom.ProviderType, voic
 			return nil, "", err
 		}
 		return client.GetVoiceSample(r.ctx, voiceID)
+	case comdom.ProviderDeepSeek:
+		return nil, "", fmt.Errorf("провайдер deepseek не предоставляет превью голосов")
 	default:
 		return nil, "", fmt.Errorf("провайдер %s не поддерживает голоса", backend)
 	}
@@ -439,6 +547,20 @@ func (r *Router) SynthesizeSpeech(userID uint64, backend comdom.ProviderType, re
 			return nil, "", err
 		}
 		return client.Synthesize(r.ctx, req)
+	case comdom.ProviderDeepSeek:
+		client, err := r.deepSeekVoiceClient(userID)
+		if err != nil {
+			return nil, "", err
+		}
+		mapped, err := deepSeekTTSRequestFromElevenLabs(req, false)
+		if err != nil {
+			return nil, "", err
+		}
+		ctx := r.ctx
+		if ctx == nil {
+			ctx = context.Background()
+		}
+		return client.SynthesizeSpeech(ctx, userID, mapped)
 	default:
 		return nil, "", fmt.Errorf("backend %s не поддерживает TTS", backend)
 	}
@@ -453,6 +575,20 @@ func (r *Router) SynthesizeSpeechStream(userID uint64, backend comdom.ProviderTy
 			return nil, err
 		}
 		return client.SynthesizeStream(r.ctx, req)
+	case comdom.ProviderDeepSeek:
+		client, err := r.deepSeekVoiceClient(userID)
+		if err != nil {
+			return nil, err
+		}
+		mapped, err := deepSeekTTSRequestFromElevenLabs(req, true)
+		if err != nil {
+			return nil, err
+		}
+		ctx := r.ctx
+		if ctx == nil {
+			ctx = context.Background()
+		}
+		return client.SynthesizeSpeechStream(ctx, userID, mapped)
 	default:
 		return nil, fmt.Errorf("backend %s не поддерживает TTS", backend)
 	}
@@ -467,6 +603,16 @@ func (r *Router) TranscribeAudioWithBackend(userID uint64, backend comdom.Provid
 			return "", err
 		}
 		return client.Transcribe(r.ctx, req)
+	case comdom.ProviderDeepSeek:
+		client, err := r.deepSeekVoiceClient(userID)
+		if err != nil {
+			return "", err
+		}
+		ctx := r.ctx
+		if ctx == nil {
+			ctx = context.Background()
+		}
+		return client.TranscribeAudio(ctx, userID, req.Audio, req.FileName)
 	default:
 		manager, err := r.GetActiveUserManager(userID)
 		if err != nil {
@@ -966,6 +1112,18 @@ func (r *Router) TranscribeAudio(userID uint64, audioData []byte, fileName strin
 		// при ошибке ElevenLabs — fallback на активного провайдера
 	}
 
+	if voiceCfg := r.activeVoiceConfig(userID); voiceCfg != nil &&
+		voiceCfg.STTBackend != nil && *voiceCfg.STTBackend == comdom.ProviderDeepSeek {
+		req := elevenlabs.TranscribeRequest{FileName: fileName, Audio: audioData}
+		if voiceCfg.STT != nil && voiceCfg.STT.Language != nil {
+			req.Language = *voiceCfg.STT.Language
+		}
+		if text, err := r.TranscribeAudioWithBackend(userID, comdom.ProviderDeepSeek, req); err == nil {
+			return text, nil
+		}
+		// при ошибке DeepSeek — fallback на активного провайдера
+	}
+
 	manager, err := r.GetActiveUserManager(userID)
 	if err != nil {
 		return "", fmt.Errorf("ошибка получения активного менеджера для UserID %d: %w", userID, err)
@@ -1283,6 +1441,16 @@ func (r *Router) syncVoiceModels(ctx context.Context, provider comdom.ProviderTy
 			}
 		}
 		return lastErr
+	case comdom.ProviderDeepSeek:
+		// У DeepSeek фиксированные эндпоинты /v1/tools/tts и /v1/tools/asr
+		// без выбора model_id — публикуем условные имена для каталога.
+		if _, err := r.db.SyncVoiceModels(provider, comdom.VoiceKindSTT, []string{create.DeepSeekASRModel}); err != nil {
+			return err
+		}
+		if _, err := r.db.SyncVoiceModels(provider, comdom.VoiceKindTTS, []string{create.DeepSeekTTSModel}); err != nil {
+			return err
+		}
+		return nil
 	default:
 		return nil
 	}

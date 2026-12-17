@@ -11,6 +11,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/ikermy/air-common/v2/pkg/comdom"
+	"github.com/ikermy/air-common/v2/pkg/model/create"
 	"github.com/ikermy/air-common/v2/pkg/model/elevenlabs"
 )
 
@@ -43,9 +44,9 @@ type cascadeProvider struct {
 	mu       sync.Mutex
 	sessions map[uint64]*cascadeSession
 
-	// Фабрики стадий; nil → реальные ElevenLabs-реализации.
+	// Фабрики стадий; nil → реальные реализации (ElevenLabs / DeepSeek TTS).
 	sttFactory func(apiKey, model, language string) cascadeSTT
-	ttsFactory func(apiKey string) cascadeTTS
+	ttsFactory func(backend comdom.ProviderType, userID uint64, apiKey string) cascadeTTS
 }
 
 func defaultCascadeSTTFactory(apiKey, model, language string) cascadeSTT {
@@ -57,8 +58,37 @@ func defaultCascadeSTTFactory(apiKey, model, language string) cascadeSTT {
 	return stt
 }
 
-func defaultCascadeTTSFactory(apiKey string) cascadeTTS {
+// deepSeekCascadeTTS адаптирует DeepSeek TTS (POST /v1/tools/tts, raw PCM)
+// к контракту cascadeTTS.
+type deepSeekCascadeTTS struct {
+	client *create.DeepSeekAgentClient
+	userID uint64
+}
+
+func (d *deepSeekCascadeTTS) SynthesizeStream(ctx context.Context, req elevenlabs.SynthesizeRequest) (<-chan []byte, error) {
+	mapped, err := deepSeekTTSRequestFromElevenLabs(req, true)
+	if err != nil {
+		return nil, err
+	}
+	return d.client.SynthesizeSpeechStream(ctx, d.userID, mapped)
+}
+
+func defaultCascadeTTSFactory(backend comdom.ProviderType, userID uint64, apiKey string) cascadeTTS {
+	if backend == comdom.ProviderDeepSeek {
+		client := create.NewDeepSeekAgentClient(context.Background())
+		key := strings.TrimSpace(apiKey)
+		client.SetKeyResolver(func(uint64) string { return key })
+		return &deepSeekCascadeTTS{client: client, userID: userID}
+	}
 	return elevenlabs.NewClient(apiKey)
+}
+
+func normalizeDeepSeekTTSVoice(voiceID string) string {
+	v := strings.ToLower(strings.TrimSpace(voiceID))
+	if v == create.DeepSeekTTSVoiceStella || v == create.DeepSeekTTSVoiceTide {
+		return v
+	}
+	return create.DeepSeekTTSVoiceStella
 }
 
 type cascadeSession struct {
@@ -163,12 +193,36 @@ func (p *cascadeProvider) StartRealtimeSession(userID uint64, dialogID, respID u
 		return fmt.Errorf("API-ключ ElevenLabs не настроен")
 	}
 
+	ttsBackend := comdom.ProviderElevenLabs
+	if voiceCfg.TTSBackend != nil && *voiceCfg.TTSBackend == comdom.ProviderDeepSeek {
+		ttsBackend = comdom.ProviderDeepSeek
+	}
+	ttsAPIKey := apiKey
+	if ttsBackend == comdom.ProviderDeepSeek {
+		deepSeekKey, keyErr := p.router.db.GetUserAPIKey(userID, comdom.ProviderDeepSeek)
+		if keyErr != nil {
+			return keyErr
+		}
+		if strings.TrimSpace(deepSeekKey) == "" {
+			return fmt.Errorf("API-ключ DeepSeek не настроен")
+		}
+		ttsAPIKey = deepSeekKey
+	}
+
 	voiceID := ""
 	if voiceCfg.VoiceID != nil {
 		voiceID = strings.TrimSpace(*voiceCfg.VoiceID)
 	}
-	if voiceID == "" {
+	if ttsBackend == comdom.ProviderElevenLabs && voiceID == "" {
 		return fmt.Errorf("не задан голос ElevenLabs (Voice.VoiceID)")
+	}
+	if ttsBackend == comdom.ProviderDeepSeek {
+		voiceID = normalizeDeepSeekTTSVoice(voiceID)
+	}
+	ttsModel := voiceCfg.TTSModelName()
+	if ttsBackend == comdom.ProviderDeepSeek {
+		// DeepSeek TTS не использует model_id.
+		ttsModel = ""
 	}
 
 	// Realtime-транспорт всегда сырой PCM16 24 kHz (совпадает с плеером клиента).
@@ -197,8 +251,8 @@ func (p *cascadeProvider) StartRealtimeSession(userID uint64, dialogID, respID u
 		respID:    respID,
 		apiKey:    apiKey,
 		stt:       p.sttFactory(apiKey, voiceCfg.RealtimeSTTModelName(), language),
-		tts:       p.ttsFactory(apiKey),
-		ttsModel:  voiceCfg.TTSModelName(),
+		tts:       p.ttsFactory(ttsBackend, userID, ttsAPIKey),
+		ttsModel:  ttsModel,
 		ttsVoice:  voiceID,
 		ttsFormat: format,
 		language:  language,
@@ -270,7 +324,7 @@ func (p *cascadeProvider) startGreeting(s *cascadeSession) {
 	for _, sentence := range chunker.Push(text, true) {
 		if err := p.speak(s, turnID, sentence); err != nil {
 			if s.ctx.Err() == nil && s.isCurrentTurn(turnID) {
-				p.publishEvent(s, RealtimeEvent{Type: "error", Text: "ошибка ElevenLabs greeting", Err: err})
+				p.publishEvent(s, RealtimeEvent{Type: "error", Text: "ошибка TTS greeting", Err: err})
 			}
 			return
 		}
